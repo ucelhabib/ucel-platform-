@@ -6,8 +6,8 @@ echo   KORUMA TAG - v223-stable
 echo ============================================
 echo.
 
-echo === v239-stable tag (guncel HEAD = v239) ===
-git tag -a v239-stable HEAD -m "Stabil v239: tarih gosterimi GG.AA.YYYY + v238 revizyon boy yuvarlamasi"
+echo === v241-stable tag (guncel HEAD = v241) ===
+git tag -a v241-stable HEAD -m "Stabil v241: Excel satin alinan/stok ayrimi + toplam kolon kaymasi fix + v240 rapor ayrimi"
 
 echo === Tag'i uzak repoya push et ===
 git push origin --tags

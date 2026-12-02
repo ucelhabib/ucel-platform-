@@ -5919,12 +5919,20 @@ function printProcurement(){
   const _filtered = _aktifKat ? procItems.filter(it => (it.proc_kategori||'ana_yapi') === _aktifKat) : procItems;
   if(_filtered.length === 0){ toast(`Bu kategoride (${_katLabelStr}) kalem yok`, 'info'); return; }
   let totT=0, totK=0, totTv=0, totN=0, totKg=0;
+  // v240: Satın alınan (sipariş) payı — kalan = stoktan kullanılan
+  let sipT=0, sipK=0, sipTv=0, sipN=0, sipKg=0, stokKgTot=0, stokluKalem=0;
   // v180: Aynı malzeme+ebat+birim satırlarını birleştir (talep formundaki gibi — cıvata/somun/pul için kritik)
   const _normTR = (s) => (s||'').toString().trim().replace(/\s+/g,' ').toLocaleUpperCase('tr-TR');
   const groupMap = new Map();
   _filtered.forEach(it => {
     const key = `${_normTR(it.malzeme)}|${_normTR(it.ebat)}|${_normTR(it.birim)}|${it.proc_kategori||''}`;
     const c = _procCalc(it);
+    // v240: sipariş kısmının vergileri (KDV/tevkifat aynı oranlarla)
+    const _sk = (c.siparisTutar||0) * (parseInt(it.kdv_orani||0)/100);
+    const _stv = _sk * (parseInt(it.tevkifat_orani||0)/100);
+    sipT += (c.siparisTutar||0); sipK += _sk; sipTv += _stv; sipN += (c.siparisTutar||0) + _sk - _stv;
+    sipKg += (c.toplamKg||0); stokKgTot += (c.stokKg||0);
+    if((parseFloat(it.stok_dusum)||0) > 0) stokluKalem++;
     const _siparis = parseFloat(it.miktar||0);
     const _stok = parseFloat(it.stok_dusum||0);
     const _ihtiyac = parseFloat(it.original_ihtiyac||0) || (_siparis + _stok);
@@ -6042,6 +6050,10 @@ function printProcurement(){
         <span>TARİH: ${dt}</span>
       </div>
       <div class="desc">${procItems.length} kalem malzeme takibi · Sipariş, teslimat ve fatura durumu aşağıdadır.</div>
+      ${stokKgTot > 0 ? `<div style="margin:4px 0 10px;padding:8px 12px;background:#e9f7ee;border-left:4px solid #0a7c3a;border-radius:4px;font-size:10pt;color:#1b5e20">
+        📦 <b>Stok kullanımı:</b> Toplam <b>${fmtNum(totKg,0)} kg</b> malzemenin <b>${fmtNum(stokKgTot,0)} kg</b>'ı (<b>%${totKg>0?fmtNum(stokKgTot/totKg*100,1):0}</b>) stoktan karşılandı
+        · ${stokluKalem} kalemde · değeri ≈ <b>${fmtTL(totT - sipT)}</b> + KDV · Satın alınan: <b>${fmtNum(sipKg,0)} kg</b> / <b>${fmtTL(sipT)}</b> + KDV
+      </div>` : ''}
       <table class="frm">
         <thead><tr>
           <th style="width:28px">#</th>
@@ -6060,8 +6072,29 @@ function printProcurement(){
           <th class="lft">Teslimatlar</th>
         </tr></thead>
         <tbody>${rows}</tbody>
-        <tfoot><tr>
-          <td colspan="5" style="text-align:right">TOPLAM</td>
+        <tfoot>
+        <tr style="font-weight:600">
+          <td colspan="5" style="text-align:right;background:#eef3fa !important">🛒 SATIN ALINAN (sipariş)</td>
+          <td style="background:#eef3fa !important">${sipKg>0?fmtNum(sipKg,2)+' kg':'—'}</td>
+          <td style="background:#eef3fa !important"></td>
+          <td style="background:#eef3fa !important">${fmtTL(sipT)}</td>
+          <td style="background:#eef3fa !important">${fmtTL(sipK)}</td>
+          <td style="background:#eef3fa !important">−${fmtTL(sipTv)}</td>
+          <td style="background:#eef3fa !important">${fmtTL(sipN)}</td>
+          <td colspan="3" style="background:#eef3fa !important"></td>
+        </tr>
+        <tr style="font-weight:600;color:#0a7c3a">
+          <td colspan="5" style="text-align:right;background:#e9f7ee !important">📦 STOKTAN KULLANILAN <small style="font-weight:400;color:#555">(güncel br. fiyatla değer)</small></td>
+          <td style="background:#e9f7ee !important">${stokKgTot>0?fmtNum(stokKgTot,2)+' kg':'—'}</td>
+          <td style="background:#e9f7ee !important"></td>
+          <td style="background:#e9f7ee !important">${fmtTL(totT - sipT)}</td>
+          <td style="background:#e9f7ee !important">${fmtTL(totK - sipK)}</td>
+          <td style="background:#e9f7ee !important">−${fmtTL(totTv - sipTv)}</td>
+          <td style="background:#e9f7ee !important">${fmtTL(totN - sipN)}</td>
+          <td colspan="3" style="background:#e9f7ee !important"></td>
+        </tr>
+        <tr>
+          <td colspan="5" style="text-align:right">PROJE TOPLAMI</td>
           <td style="color:#b91c1c"><b>${totKg>0?fmtNum(totKg,2)+' kg':'—'}</b></td>
           <td></td>
           <td>${fmtTL(totT)}</td>
@@ -6298,12 +6331,18 @@ function exportProcurementExcel(){
     headers
   ];
   let tt=0,tk=0,ttv=0,tn=0,tkg=0,tg=0,tih=0;
+  // v241: satın alınan (sipariş) payı — stoktan kullanılan = toplam − sipariş
+  let sT=0,sK=0,sTv=0,sN=0,sKg=0,stKg=0;
   procItems.forEach((it,i)=>{
     const c = _procCalc(it);
     const stokDusum = +it.stok_dusum || 0;
     const siparis = parseFloat(it.miktar) || 0;
     const ihtiyac = siparis + stokDusum;
     tt+=c.tutar; tk+=c.kdv; ttv+=c.tevkifat; tn+=c.net; tkg+=c.projeKg; tg+=c.gelen; tih+=ihtiyac;
+    const _sk = (c.siparisTutar||0) * (parseInt(it.kdv_orani||0)/100);
+    const _stv = _sk * (parseInt(it.tevkifat_orani||0)/100);
+    sT += (c.siparisTutar||0); sK += _sk; sTv += _stv; sN += (c.siparisTutar||0) + _sk - _stv;
+    sKg += (c.toplamKg||0); stKg += (c.stokKg||0);
     aoa.push([
       i+1, it.malzeme, it.ebat||'', stokDusum, siparis, ihtiyac, it.birim,
       Math.round(c.projeKg*100)/100, Math.round(c.toplamKg*100)/100, Math.round((c.stokKg||0)*100)/100,
@@ -6314,7 +6353,13 @@ function exportProcurementExcel(){
     ]);
   });
   aoa.push([]);
-  aoa.push(['', 'TOPLAM', '', '', '', tih, '', Math.round(tkg), '', '', Math.round(tt), '', Math.round(tk), Math.round(ttv), Math.round(tn), Math.round(tg)]);
+  // v241: TOPLAM üç satır, kolonlar başlıklarla hizalı
+  // (7 Proje Kg · 8 Sipariş Kg · 9 Stok Kg · 12 Tutar · 14 KDV ₺ · 15 Tevkifat · 16 NET ₺ · 17 Gelen)
+  const _r = v => Math.round(v);
+  const _totRow = (label, vals) => { const r = new Array(headers.length).fill(''); r[1] = label; Object.entries(vals).forEach(([k,v]) => r[+k] = v); return r; };
+  aoa.push(_totRow('SATIN ALINAN (sipariş)', {8:_r(sKg), 12:_r(sT), 14:_r(sK), 15:_r(sTv), 16:_r(sN)}));
+  aoa.push(_totRow('STOKTAN KULLANILAN (güncel br. fiyatla)', {9:_r(stKg), 12:_r(tt-sT), 14:_r(tk-sK), 15:_r(ttv-sTv), 16:_r(tn-sN)}));
+  aoa.push(_totRow('PROJE TOPLAMI', {7:_r(tkg), 8:_r(sKg), 9:_r(stKg), 12:_r(tt), 14:_r(tk), 15:_r(ttv), 16:_r(tn), 17:_r(tg)}));
   aoa.push([]);
   aoa.push(['ÜÇEL Steel Construction · Fevzi Çakmak Mah. Loras Cad. No:5/I-J-K (Zümer-1 Sanayi Sitesi) Karatay/KONYA']);
   aoa.push(['Tel: +90 332 345 15 99 · E-posta: bilgi@ucelmetal.net · Web: www.ucelmetal.net']);
@@ -6353,20 +6398,22 @@ function exportProcurementExcel(){
   const ws2 = XLSX.utils.json_to_sheet(rows2.length ? rows2 : [{'Bilgi':'Henüz teslimat yok'}]);
   ws2['!cols'] = [{wch:24},{wch:12},{wch:10},{wch:8},{wch:12},{wch:14},{wch:14},{wch:18},{wch:14},{wch:30}];
   // Özet sheet
-  let totT=0,totK=0,totTv=0,totN=0,totKg=0,totGelen=0;
-  procItems.forEach(it=>{const c=_procCalc(it); totT+=c.tutar; totK+=c.kdv; totTv+=c.tevkifat; totN+=c.net; totKg+=c.toplamKg; totGelen+=c.gelen;});
+  // v241: Özet — sayfa 1'deki toplamlarla aynı kaynak (önceden ağırlık sadece sipariş kg'ıydı)
+  const _pct = tkg > 0 ? Math.round(stKg / tkg * 1000) / 10 : 0;
   const summary = [
-    {'Bilgi':'Proje', 'Değer':`${proj?.no||''} · ${proj?.customer||''}`},
-    {'Bilgi':'Tarih', 'Değer':new Date().toLocaleDateString('tr-TR')},
-    {'Bilgi':'Toplam Kalem', 'Değer':procItems.length},
-    {'Bilgi':'Toplam Ağırlık (kg)', 'Değer':Math.round(totKg)},
-    {'Bilgi':'TUTAR', 'Değer':Math.round(totT)},
-    {'Bilgi':'KDV', 'Değer':Math.round(totK)},
-    {'Bilgi':'TEVKİFAT (−)', 'Değer':Math.round(totTv)},
-    {'Bilgi':'NET ÖDENECEK', 'Değer':Math.round(totN)}
+    {'Bilgi':'Proje', 'Satın Alınan':`${proj?.no||''} · ${proj?.customer||''}`, 'Stoktan Kullanılan':'', 'Proje Toplamı':''},
+    {'Bilgi':'Tarih', 'Satın Alınan':new Date().toLocaleDateString('tr-TR'), 'Stoktan Kullanılan':'', 'Proje Toplamı':''},
+    {'Bilgi':'Toplam Kalem', 'Satın Alınan':'', 'Stoktan Kullanılan':'', 'Proje Toplamı':procItems.length},
+    {'Bilgi':'Ağırlık (kg)', 'Satın Alınan':_r(sKg), 'Stoktan Kullanılan':_r(stKg), 'Proje Toplamı':_r(tkg)},
+    {'Bilgi':'Ağırlık payı (%)', 'Satın Alınan':Math.round((100-_pct)*10)/10, 'Stoktan Kullanılan':_pct, 'Proje Toplamı':100},
+    {'Bilgi':'TUTAR', 'Satın Alınan':_r(sT), 'Stoktan Kullanılan':_r(tt-sT), 'Proje Toplamı':_r(tt)},
+    {'Bilgi':'KDV', 'Satın Alınan':_r(sK), 'Stoktan Kullanılan':_r(tk-sK), 'Proje Toplamı':_r(tk)},
+    {'Bilgi':'TEVKİFAT (−)', 'Satın Alınan':_r(sTv), 'Stoktan Kullanılan':_r(ttv-sTv), 'Proje Toplamı':_r(ttv)},
+    {'Bilgi':'NET', 'Satın Alınan':_r(sN), 'Stoktan Kullanılan':_r(tn-sN), 'Proje Toplamı':_r(tn)},
+    {'Bilgi':'Not', 'Satın Alınan':'Tedarikçiye ödenecek', 'Stoktan Kullanılan':'Güncel br. fiyatla tahmini değer', 'Proje Toplamı':''}
   ];
   const ws3 = XLSX.utils.json_to_sheet(summary);
-  ws3['!cols']=[{wch:24},{wch:24}];
+  ws3['!cols']=[{wch:20},{wch:24},{wch:30},{wch:18}];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws1, 'Sipariş Listesi');
   XLSX.utils.book_append_sheet(wb, ws2, 'Teslimatlar');
@@ -9099,7 +9146,7 @@ async function setupWebPush(){
 }
 
 // Sürüm bilgisi — her commit'te buraya bumplayalım. SW cache adıyla eş.
-const APP_VERSION = 'v239'; // Tarih gösterimi GG.AA.YYYY (proje listesi sevk, görevler, faz hedef tarihleri) + v238 revizyon boy yuvarlaması
+const APP_VERSION = 'v241'; // Excel: TOPLAM üçe ayrıldı + kolon kayması düzeltildi + Özet sayfası satın alınan/stok/proje (v240 Detaylı Rapor ayrımı dahil)
 
 // v224: iOS Safari'de klavye açılınca sohbet yazma alanı klavyenin altında kalıyordu.
 // visualViewport gerçek görünür yüksekliği verir; chat container'ı ona göre daraltıyoruz.
