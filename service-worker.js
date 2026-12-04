@@ -2,7 +2,7 @@
 // Strateji: HTML/JS için NETWORK-FIRST → her zaman taze sürüm, offline ise cache.
 // Görseller için CACHE-FIRST (statik).
 
-const CACHE_NAME = 'ucel-v244';
+const CACHE_NAME = 'ucel-v245';
 const STATIC_ASSETS = [
   './manifest.json',
   './icon-192.png',
@@ -58,7 +58,7 @@ self.addEventListener('notificationclick', (event) => {
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
       for (const c of clients) {
-        if (c.url.includes('ucel-platform-') && 'focus' in c) return c.focus();
+        if (c.url.includes('ucel-platform-') && 'focus' in c) { if (url.indexOf('#cihazlar') >= 0) { try { c.postMessage({ tip: 'cihazlar' }); } catch (e) {} } return c.focus(); }
       }
       if (self.clients.openWindow) return self.clients.openWindow(url);
     })

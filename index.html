@@ -13,6 +13,7 @@ if(ok){s(K,V);ac();return}
 var m=hs.match(/^#cihaz-([A-Za-z0-9]{8,64})$/);
 if(window.stop)window.stop();
 document.documentElement.innerHTML='<head><meta name="robots" content="noindex,nofollow"><title>404</title></head><body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;font:15px/1.4 system-ui,Arial,sans-serif;color:#666;background:#fff">404 · Sayfa bulunamadı</body>';
+window.addEventListener('hashchange',function(){location.reload()});
 if(m&&window.crypto&&crypto.subtle&&window.TextEncoder){crypto.subtle.digest('SHA-256',new TextEncoder().encode(m[1])).then(function(b){var x=Array.prototype.map.call(new Uint8Array(b),function(v){return('0'+v.toString(16)).slice(-2)}).join('');if(x===H){s(K,V);location.replace(location.pathname)}})}
 })();</script>
 <meta name="robots" content="noindex,nofollow">
@@ -1608,17 +1609,23 @@ async function cihazBildir(tekrar){
   }catch(e){ console.warn('cihaz_bildir:',e); return 'hata'; }
 }
 let _cihazNabiz=null;
-function _cihazNabizBaslat(){ if(_cihazNabiz) clearInterval(_cihazNabiz); _cihazNabiz=setInterval(async()=>{ if(!window._ucelToken) return; const d=await cihazBildir(); if(d==='bekliyor'||d==='engelli'){ clearInterval(_cihazNabiz); _cihazBekleme(d); } }, 5*60*1000); }
+function _cihazNabizBaslat(){ if(_cihazNabiz) clearInterval(_cihazNabiz); _cihazNabiz=setInterval(async()=>{ if(!window._ucelToken) return; const d=await cihazBildir(); if(d==='bekliyor'||d==='engelli'||d==='disarida'){ clearInterval(_cihazNabiz); _cihazBekleme(d); } }, 2*60*1000); }
 function _cihazBekleme(durum){
   let el=document.getElementById('cihazBekle');
   if(!el){ el=document.createElement('div'); el.id='cihazBekle';
     el.style.cssText='position:fixed;inset:0;z-index:10000;background:linear-gradient(135deg,#0f172a 0%,#1f4e8c 60%,#2e75b6 100%);display:flex;align-items:center;justify-content:center;padding:20px';
     document.body.appendChild(el); }
-  const engel = durum==='engelli';
+  try{ if(sb && sb.removeAllChannels) sb.removeAllChannels(); }catch(e){}
+  const engel = durum==='engelli', disari = durum==='disarida';
+  const ikon = engel?'⛔':disari?'🏢':'🔐';
+  const baslik = engel?'Bu cihaz engellendi':disari?'Bu cihaz sadece şirkette çalışır':'Bu cihaz onay bekliyor';
+  const yazi = engel?'Bu tarayıcıdan programa erişim kapatıldı. Yöneticiyle görüşün.'
+    : disari?'Bu cihaza sınırlı izin verildi: program yalnızca şirket ağına (Wi-Fi) bağlıyken açılır. Şirket ağına bağlanınca kendiliğinden açılacak.'
+    : 'Bu tarayıcı ilk kez kullanılıyor. Yönetici onayladığında program kendiliğinden açılacak.';
   el.innerHTML='<div style="background:#fff;border-radius:16px;padding:28px 24px;max-width:420px;width:100%;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.35)">'
-    +'<div style="font-size:42px;line-height:1">'+(engel?'⛔':'🔐')+'</div>'
-    +'<h2 style="margin:12px 0 8px;font-size:19px;color:#1a2332">'+(engel?'Bu cihaz engellendi':'Bu cihaz onay bekliyor')+'</h2>'
-    +'<p style="color:#5b6a7a;font-size:14px;margin:0 0 18px">'+(engel?'Bu tarayıcıdan programa erişim kapatıldı. Yöneticiyle görüşün.':'Bu tarayıcı ilk kez kullanılıyor. Yönetici onayladığında program kendiliğinden açılacak.')+'</p>'
+    +'<div style="font-size:42px;line-height:1">'+ikon+'</div>'
+    +'<h2 style="margin:12px 0 8px;font-size:19px;color:#1a2332">'+baslik+'</h2>'
+    +'<p style="color:#5b6a7a;font-size:14px;margin:0 0 18px">'+yazi+'</p>'
     +'<div style="font-size:12px;color:#7c8a9c;margin-bottom:16px">'+esc(_cihazAd())+'</div>'
     +'<div style="display:flex;gap:8px;justify-content:center"><button id="cbTekrar" style="padding:10px 16px;border:0;border-radius:8px;background:#1f4e8c;color:#fff;font-weight:600;cursor:pointer">Tekrar dene</button>'
     +'<button id="cbCikis" style="padding:10px 16px;border:1px solid #d6dde6;border-radius:8px;background:#fff;color:#1a2332;font-weight:600;cursor:pointer">Çıkış</button></div></div>';
@@ -1626,83 +1633,140 @@ function _cihazBekleme(durum){
   el.querySelector('#cbCikis').onclick=async()=>{ try{ await sb.auth.signOut({scope:'local'}); }catch(e){} _clearSession(); location.reload(); };
   if(!engel){ clearInterval(window._cihazBekleTimer); window._cihazBekleTimer=setInterval(async()=>{ if(await cihazBildir()==='onayli') location.reload(); }, 30000); }
 }
-/* --- Yönetici: cihaz listesi --- */
+/* --- Yönetici: cihaz paneli (v245: tek liste, sınırlı/sınırsız izin, şirket ağı) --- */
 function _zamanFark(t){ if(!t) return '-'; const s=(Date.now()-new Date(t).getTime())/1000; if(s<120) return 'şimdi'; if(s<3600) return Math.round(s/60)+' dk önce'; if(s<86400) return Math.round(s/3600)+' sa önce'; return Math.round(s/86400)+' gün önce'; }
+const _cpB='margin:2px;padding:6px 10px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600;white-space:nowrap;';
+const _cpYes=_cpB+'border:0;background:#2b7a4b;color:#fff;';
+const _cpMavi=_cpB+'border:0;background:#1f4e8c;color:#fff;';
+const _cpKir=_cpB+'border:0;background:#b3302a;color:#fff;';
+const _cpBos=_cpB+'border:1px solid #d6dde6;background:#fff;color:#1a2332;';
 async function cihazPaneliAc(){
   let m=document.getElementById('cihazPanel');
   if(!m){ m=document.createElement('div'); m.id='cihazPanel';
     m.style.cssText='position:fixed;inset:0;z-index:6000;background:rgba(15,23,42,.55);display:flex;align-items:flex-start;justify-content:center;padding:4vh 10px;overflow:auto';
     m.addEventListener('click',e=>{ if(e.target===m) m.remove(); });
-    document.body.appendChild(m); }
-  m.innerHTML='<div style="background:#fff;border-radius:14px;max-width:980px;width:100%;padding:18px 18px 10px;box-shadow:0 20px 60px rgba(0,0,0,.3)"><div style="padding:30px;text-align:center;color:#7c8a9c">Yükleniyor…</div></div>';
-  const [{data:liste,error}, {data:ayar}] = await Promise.all([ sb.rpc('cihaz_listesi'), sb.from('app_settings').select('value').eq('key','cihaz_kilidi').maybeSingle() ]);
-  if(error){ m.firstChild.innerHTML='<div style="padding:24px;color:#991b1b">Liste alınamadı: '+esc(error.message)+'</div>'; return; }
-  const kilit = ayar && ayar.value===true;
+    document.body.appendChild(m);
+    m.innerHTML='<div style="background:#fff;border-radius:14px;max-width:1000px;width:100%;padding:18px 18px 12px;box-shadow:0 20px 60px rgba(0,0,0,.3)"><div style="padding:30px;text-align:center;color:#7c8a9c">Yükleniyor…</div></div>'; }
+  const [r1,r2,r3,r4,r5] = await Promise.all([
+    sb.from('cihazlar').select('id,user_id,ad,durum,kapsam,son_program,son_gorulme,son_ip,ilk_gorulme').order('son_gorulme',{ascending:false}),
+    sb.rpc('cihaz_listesi'),
+    sb.from('app_settings').select('key,value').in('key',['cihaz_kilidi','sirket_ipleri']),
+    sb.from('profiles').select('id,full_name'),
+    sb.rpc('istek_ip') ]);
+  const r6 = r5.data ? await sb.rpc('ip_sirkette',{p_ip:r5.data}) : {data:false};
+  const kutu=m.firstChild;
+  if(r1.error||r2.error){ kutu.innerHTML='<div style="padding:24px;color:#991b1b">Liste alınamadı: '+esc((r1.error||r2.error).message)+'</div><div style="text-align:right"><button style="'+_cpBos+'" onclick="document.getElementById(\'cihazPanel\').remove()">Kapat</button></div>'; return; }
+  const cihazlar=r1.data||[], oturumlar=r2.data||[];
+  const ayar={}; (r3.data||[]).forEach(a=>ayar[a.key]=a.value);
+  const kilit = ayar.cihaz_kilidi===true;
+  const ipler = Array.isArray(ayar.sirket_ipleri)?ayar.sirket_ipleri:[];
+  const kisi={}; (r4.data||[]).forEach(p=>kisi[p.id]=p.full_name||'?');
+  const benimIp = r5.data||'';
   const benim = _cihazId();
-  const grup={}; (liste||[]).forEach(r=>{ (grup[r.kisi]=grup[r.kisi]||[]).push(r); });
-  const bekleyen=(liste||[]).filter(r=>r.durum==='bekliyor').length;
-  let h='<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">'
-    +'<h2 style="font-size:18px;margin:0;flex:1;color:#1a2332">🔐 Cihazlar ve oturumlar</h2>'
-    +'<label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;padding:8px 12px;border-radius:8px;background:'+(kilit?'#e8f5ee':'#fef3e2')+'">'
+  const otSay={}; oturumlar.forEach(o=>{ if(o.cihaz_id){ const k=o.cihaz_id+'|'+o.user_id; (otSay[k]=otSay[k]||[]).push(o.session_id); } });
+  const eskiOt = oturumlar.filter(o=>!o.cihaz_id);
+  const bekleyen = cihazlar.filter(c=>c.durum==='bekliyor');
+  const onayli = cihazlar.filter(c=>c.durum==='onayli').sort((a,b)=>(kisi[a.user_id]||'').localeCompare(kisi[b.user_id]||'','tr')||new Date(b.son_gorulme)-new Date(a.son_gorulme));
+  const engelli = cihazlar.filter(c=>c.durum==='engelli');
+  const ag = ip => !ip ? '<span style="color:#7c8a9c">-</span>' : ipler.includes(ip) ? '<span style="color:#2b7a4b;font-weight:600">🏢 Şirket</span>' : '<span style="color:#b45309;font-weight:600" title="'+esc(ip)+'">🌍 Dışarıda</span>';
+  const btn = (stil,yazi,attr) => '<button style="'+stil+'" '+attr+'>'+yazi+'</button>';
+  const ca = c => 'data-c="'+esc(c.id)+'" data-u="'+esc(c.user_id)+'"';
+
+  let h='<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">'
+    +'<h2 style="font-size:18px;margin:0;flex:1;color:#1a2332">🔐 Cihazlar</h2>'
+    +'<label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;padding:8px 12px;border-radius:8px;cursor:pointer;background:'+(kilit?'#e8f5ee;color:#1d5c37':'#fef3e2;color:#8a4b08')+'">'
     +'<input type="checkbox" id="cpKilit" '+(kilit?'checked':'')+' style="width:18px;height:18px"> Cihaz kilidi '+(kilit?'AÇIK':'KAPALI')+'</label>'
-    +'<button id="cpKapat" style="border:0;background:#eef2f6;border-radius:8px;padding:8px 12px;cursor:pointer;font-weight:600">Kapat</button></div>'
-    +'<p style="font-size:12.5px;color:#5b6a7a;margin:0 0 12px">'+(kilit?'Kilit açık: onaylı olmayan cihaz hiçbir veriyi göremez. Yeni cihazlar burada "onay bekliyor" olarak görünür.':'Kilit kapalı: giriş yapan her cihaz otomatik onaylı kaydolur. Listeyi kontrol edip istemediklerini engelle, sonra kilidi aç.')
-    +(bekleyen?' <b style="color:#b45309">'+bekleyen+' cihaz onay bekliyor.</b>':'')+'</p>';
-  Object.keys(grup).sort().forEach(kisi=>{
-    h+='<div style="margin:10px 0 4px;font-weight:700;color:#1f4e8c;font-size:14px">'+esc(kisi)+' <span style="color:#7c8a9c;font-weight:500;font-size:12px">('+grup[kisi].length+' oturum)</span></div>';
-    h+='<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12.5px">';
-    grup[kisi].forEach(r=>{
-      const ad = r.cihaz_ad || (_cihazAd(r.kullanici_ua||'').replace(' · uygulama','')+' (eski sürüm)');
-      const renk = r.durum==='onayli'?'#2b7a4b':r.durum==='bekliyor'?'#b45309':r.durum==='engelli'?'#b3302a':'#7c8a9c';
-      const durumYazi = r.durum==='onayli'?'Onaylı':r.durum==='bekliyor'?'Onay bekliyor':r.durum==='engelli'?'Engelli':'Kayıtsız';
-      const bu = r.cihaz_id===benim ? ' <b style="color:#1f4e8c">(bu cihaz)</b>' : '';
-      h+='<tr style="border-top:1px solid #e1e7ee"><td style="padding:7px 6px;white-space:nowrap">'+esc(ad)+bu+'</td>'
-        +'<td style="padding:7px 6px;white-space:nowrap">'+esc(r.program||'-')+'</td>'
-        +'<td style="padding:7px 6px;white-space:nowrap;color:#5b6a7a">'+_zamanFark(r.cihaz_son||r.son_gorulme)+'</td>'
-        +'<td style="padding:7px 6px;white-space:nowrap;color:#7c8a9c">'+esc(r.ip||'')+'</td>'
-        +'<td style="padding:7px 6px;white-space:nowrap;color:'+renk+';font-weight:700">'+durumYazi+'</td>'
-        +'<td style="padding:7px 6px;white-space:nowrap;text-align:right">'
-        +(r.cihaz_id&&r.durum!=='onayli'?'<button data-k="onayli" data-c="'+esc(r.cihaz_id)+'" data-u="'+esc(r.user_id)+'" style="margin:2px;padding:5px 9px;border:0;border-radius:6px;background:#2b7a4b;color:#fff;cursor:pointer">Onayla</button>':'')
-        +(r.cihaz_id&&r.durum!=='engelli'?'<button data-k="engelli" data-c="'+esc(r.cihaz_id)+'" data-u="'+esc(r.user_id)+'" style="margin:2px;padding:5px 9px;border:0;border-radius:6px;background:#b3302a;color:#fff;cursor:pointer">Engelle</button>':'')
-        +'<button data-s="'+esc(r.session_id)+'" style="margin:2px;padding:5px 9px;border:1px solid #d6dde6;border-radius:6px;background:#fff;cursor:pointer">Oturumu kapat</button>'
-        +'</td></tr>';
+    +'<button id="cpKapat" style="'+_cpBos+'padding:8px 14px;font-size:13px">Kapat</button></div>';
+  h+='<p style="font-size:12.5px;color:#5b6a7a;margin:0 0 10px">'+(kilit
+      ?'Kilit açık: sadece onay verdiğin cihazlar programı görür. <b>Sınırsız izin</b> her yerde çalışır, <b>sınırlı izin</b> sadece şirket ağında (Wi-Fi) çalışır.'
+      :'Kilit kapalı: giriş yapan her cihaz otomatik onaylanır. Listeyi kontrol edip kilidi aç.')+'</p>';
+  // Şirket ağı
+  const buradaSirket = r6.data===true;
+  h+='<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:#f4f7fa;border:1px solid #e1e7ee;border-radius:10px;padding:8px 12px;margin-bottom:12px;font-size:12.5px">'
+    +'<b style="color:#1a2332">🏢 Şirket ağı:</b> '
+    +(ipler.length?ipler.map(ip=>'<span style="background:#fff;border:1px solid #d6dde6;border-radius:12px;padding:2px 8px">'+esc(ip)+(ipler.length>1?' <a href="#" data-ipsil="'+esc(ip)+'" style="color:#b3302a;text-decoration:none" title="Kaldır">×</a>':'')+'</span>').join(' '):'<span style="color:#b3302a">tanımlı değil</span>')
+    +'<span style="flex:1"></span><span style="color:#5b6a7a">Şu an bulunduğun ağ: <b>'+esc(benimIp||'?')+'</b> '+(buradaSirket?'<span style="color:#2b7a4b">(şirket)</span>':'')+'</span>'
+    +(!buradaSirket&&benimIp?btn(_cpBos,'Bu ağı şirket ağına ekle','id="cpIpEkle"'):'')+'</div>';
+  // 1) Onay bekleyenler
+  if(bekleyen.length){
+    h+='<div style="background:#fff8eb;border:2px solid #f5c26b;border-radius:10px;padding:10px 12px;margin-bottom:14px">'
+      +'<div style="font-weight:800;color:#8a4b08;font-size:14px;margin-bottom:6px">⏳ Onay bekleyenler ('+bekleyen.length+')</div>';
+    bekleyen.forEach(c=>{
+      h+='<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 0;border-top:1px solid #f3dfb8">'
+        +'<div style="flex:1;min-width:220px"><b>'+esc(kisi[c.user_id]||'?')+'</b> · '+esc(c.ad||'-')+'<div style="font-size:11.5px;color:#7c8a9c">'+esc(c.son_program||'')+' · '+_zamanFark(c.son_gorulme)+' · '+ag(c.son_ip)+'</div></div>'
+        +btn(_cpYes,'Sınırlı izin <span style="font-weight:400">(şirkette)</span>','data-k="onayli" data-kap="sinirli" '+ca(c))
+        +btn(_cpMavi,'Sınırsız izin <span style="font-weight:400">(her yerde)</span>','data-k="onayli" data-kap="sinirsiz" '+ca(c))
+        +btn(_cpKir,'Engelle','data-k="engelli" '+ca(c))+'</div>';
     });
-    h+='</table></div>';
-  });
-  if(!liste || !liste.length) h+='<div style="padding:20px;color:#7c8a9c">Açık oturum yok.</div>';
-  h+='<div id="cpTum" style="margin-top:16px"></div>';
-  m.firstChild.innerHTML=h;
+    h+='</div>';
+  }
+  // 2) Onaylı cihazlar
+  h+='<div style="font-weight:800;color:#1a2332;font-size:14px;margin:4px 0 6px">✅ İzinli cihazlar ('+onayli.length+')</div>';
+  if(!onayli.length) h+='<div style="padding:10px;color:#7c8a9c;font-size:13px">Henüz izinli cihaz yok.</div>';
+  else {
+    h+='<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12.5px"><thead><tr style="text-align:left;color:#7c8a9c;font-size:11px;text-transform:uppercase;letter-spacing:.3px">'
+      +'<th style="padding:6px">Kişi</th><th style="padding:6px">Cihaz</th><th style="padding:6px">İzin</th><th style="padding:6px">Son görülme</th><th style="padding:6px">Nerede</th><th style="padding:6px"></th></tr></thead><tbody>';
+    onayli.forEach(c=>{
+      const sin = c.kapsam!=='sinirsiz';
+      const ots = otSay[c.id+'|'+c.user_id]||[];
+      const bu = c.id===benim && me && c.user_id===me.id;
+      h+='<tr style="border-top:1px solid #e1e7ee'+(bu?';background:#f1f6fc':'')+'">'
+        +'<td style="padding:8px 6px;font-weight:600;white-space:nowrap">'+esc(kisi[c.user_id]||'?')+'</td>'
+        +'<td style="padding:8px 6px;white-space:nowrap">'+esc(c.ad||'-')+(bu?' <b style="color:#1f4e8c">(bu cihaz)</b>':'')+'</td>'
+        +'<td style="padding:8px 6px;white-space:nowrap">'+(sin?'<span style="background:#e8f5ee;color:#1d5c37;border-radius:10px;padding:2px 8px;font-weight:700">Sınırlı · şirkette</span>':'<span style="background:#e7effa;color:#1f4e8c;border-radius:10px;padding:2px 8px;font-weight:700">Sınırsız · her yerde</span>')+'</td>'
+        +'<td style="padding:8px 6px;white-space:nowrap;color:#5b6a7a">'+_zamanFark(c.son_gorulme)+'</td>'
+        +'<td style="padding:8px 6px;white-space:nowrap">'+ag(c.son_ip)+'</td>'
+        +'<td style="padding:8px 6px;text-align:right;white-space:nowrap">'
+        +(sin?btn(_cpBos,'Sınırsız yap','data-kap="sinirsiz" '+ca(c)):(bu?'':btn(_cpBos,'Sınırlı yap','data-kap="sinirli" '+ca(c))))
+        +(ots.length&&!bu?btn(_cpBos,'Çıkış yaptır','data-ss="'+esc(ots.join(','))+'"'):'')
+        +(bu?'':btn(_cpKir,'Engelle','data-k="engelli" '+ca(c)))+'</td></tr>';
+    });
+    h+='</tbody></table></div>';
+  }
+  // 3) Engellenenler
+  if(engelli.length){
+    h+='<details style="margin-top:12px"><summary style="cursor:pointer;font-weight:700;color:#b3302a;font-size:13.5px">⛔ Engellenen cihazlar ('+engelli.length+')</summary><div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12.5px">';
+    engelli.forEach(c=>{ h+='<tr style="border-top:1px solid #e1e7ee"><td style="padding:7px 6px;font-weight:600">'+esc(kisi[c.user_id]||'?')+'</td><td style="padding:7px 6px">'+esc(c.ad||'-')+'</td><td style="padding:7px 6px;color:#5b6a7a">'+_zamanFark(c.son_gorulme)+'</td><td style="padding:7px 6px;text-align:right;white-space:nowrap">'
+      +btn(_cpYes,'Sınırlı izin','data-k="onayli" data-kap="sinirli" '+ca(c))+btn(_cpMavi,'Sınırsız izin','data-k="onayli" data-kap="sinirsiz" '+ca(c))+'</td></tr>'; });
+    h+='</table></div></details>';
+  }
+  // 4) Eski sürüm oturumları
+  if(eskiOt.length){
+    const kim={}; eskiOt.forEach(o=>{ kim[o.kisi]=(kim[o.kisi]||0)+1; });
+    h+='<details style="margin-top:12px"><summary style="cursor:pointer;font-weight:700;color:#5b6a7a;font-size:13.5px">🕓 Eski oturumlar — cihaz kaydı olmayan ('+eskiOt.length+')</summary>'
+      +'<div style="font-size:12.5px;color:#5b6a7a;padding:8px 2px">Programın eski sürümünden kalma girişler. '+(kilit?'Kilit açık olduğu için hiçbir veriyi göremezler.':'')+' Kapatman güvenli; kişi tekrar girerse yeni cihaz olarak onayına düşer.</div>'
+      +'<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">'+Object.keys(kim).sort((a,b)=>a.localeCompare(b,'tr')).map(k=>'<span style="background:#f1f4f8;border-radius:12px;padding:3px 9px;font-size:12px">'+esc(k)+' · '+kim[k]+'</span>').join('')+'</div>'
+      +btn(_cpKir,'Hepsini kapat ('+eskiOt.length+')','data-ss="'+esc(eskiOt.map(o=>o.session_id).join(','))+'"')+'</details>';
+  }
+  kutu.innerHTML=h;
   m.querySelector('#cpKapat').onclick=()=>m.remove();
-  (async()=>{ const {data:tum}=await sb.from('cihazlar').select('id,user_id,ad,durum,son_program,son_gorulme').order('son_gorulme',{ascending:false});
-    const {data:pr}=await sb.from('profiles').select('id,full_name'); const ad={}; (pr||[]).forEach(p=>ad[p.id]=p.full_name);
-    const box=m.querySelector('#cpTum'); if(!box||!tum||!tum.length) return;
-    let t='<div style="font-weight:700;color:#1a2332;font-size:14px;margin-bottom:4px">Tüm kayıtlı cihazlar <span style="color:#7c8a9c;font-weight:500;font-size:12px">(oturumu kapanmış olanlar dahil)</span></div><div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12.5px">';
-    tum.forEach(c=>{ const renk=c.durum==='onayli'?'#2b7a4b':c.durum==='bekliyor'?'#b45309':'#b3302a';
-      t+='<tr style="border-top:1px solid #e1e7ee"><td style="padding:6px">'+esc(ad[c.user_id]||'?')+'</td><td style="padding:6px;white-space:nowrap">'+esc(c.ad||'-')+'</td><td style="padding:6px;white-space:nowrap">'+esc(c.son_program||'-')+'</td><td style="padding:6px;white-space:nowrap;color:#5b6a7a">'+_zamanFark(c.son_gorulme)+'</td><td style="padding:6px;color:'+renk+';font-weight:700">'+(c.durum==='onayli'?'Onaylı':c.durum==='bekliyor'?'Onay bekliyor':'Engelli')+'</td><td style="padding:6px;text-align:right;white-space:nowrap">'
-        +(c.durum!=='onayli'?'<button data-k="onayli" data-c="'+esc(c.id)+'" data-u="'+esc(c.user_id)+'" style="margin:2px;padding:5px 9px;border:0;border-radius:6px;background:#2b7a4b;color:#fff;cursor:pointer">Onayla</button>':'')
-        +(c.durum!=='engelli'?'<button data-k="engelli" data-c="'+esc(c.id)+'" data-u="'+esc(c.user_id)+'" style="margin:2px;padding:5px 9px;border:0;border-radius:6px;background:#b3302a;color:#fff;cursor:pointer">Engelle</button>':'')+'</td></tr>'; });
-    box.innerHTML=t+'</table></div>';
-    box.querySelectorAll('button[data-k]').forEach(b=>b.onclick=async()=>{ b.disabled=true; const {error:er}=await sb.from('cihazlar').update({durum:b.dataset.k, karar_veren:me&&me.id, karar_zamani:new Date().toISOString()}).eq('id',b.dataset.c).eq('user_id',b.dataset.u); if(er) alert('Kaydedilemedi: '+er.message); cihazPaneliAc(); });
-  })();
+  const yenile=()=>cihazPaneliAc().then(_cihazRozet);
   m.querySelector('#cpKilit').onchange=async(e)=>{
     const ac=e.target.checked;
-    if(ac){ const sid=(_parseJwt(window._ucelToken)||{}).session_id; const bu=(liste||[]).find(r=>r.session_id===sid); if(!bu || bu.durum!=='onayli'){ alert('Önce bu cihazın onaylı olması gerekiyor (sayfayı yenileyin).'); e.target.checked=false; return; }
-      const kayitsiz=(liste||[]).filter(r=>!r.cihaz_id).length; if(kayitsiz && !confirm(kayitsiz+' oturum henüz cihaz bildirmedi (eski sürüm açık olabilir). Kilit açılınca bu oturumlar veri göremez. Devam edilsin mi?')){ e.target.checked=false; return; } }
+    if(ac){ const bu=cihazlar.find(c=>c.id===benim && me && c.user_id===me.id); if(!bu || bu.durum!=='onayli'){ alert('Önce bu cihazın onaylı olması gerekiyor (sayfayı yenileyin).'); e.target.checked=false; return; }
+      if(bu.kapsam!=='sinirsiz' && !buradaSirket){ alert('Bu cihaz sınırlı izinli ve şirket ağında değilsin; kilit açılınca sen de giremezsin. Önce bu cihazı "Sınırsız yap".'); e.target.checked=false; return; } }
     const {error:er}=await sb.from('app_settings').update({value:ac, updated_at:new Date().toISOString()}).eq('key','cihaz_kilidi');
     if(er){ alert('Değiştirilemedi: '+er.message); e.target.checked=!ac; return; }
-    cihazPaneliAc();
+    yenile();
   };
-  m.querySelectorAll('button[data-k]').forEach(b=>b.onclick=async()=>{
+  const ipEkle=m.querySelector('#cpIpEkle');
+  if(ipEkle) ipEkle.onclick=async()=>{ if(!confirm(benimIp+' şirket ağı olarak eklensin mi? (Bu adresten bağlanan sınırlı izinli cihazlar çalışır.)')) return;
+    const {error:er}=await sb.rpc('sirket_agi_ekle'); if(er) alert('Kaydedilemedi: '+er.message); yenile(); };
+  m.querySelectorAll('a[data-ipsil]').forEach(a=>a.onclick=async(e)=>{ e.preventDefault(); const ip=a.dataset.ipsil; if(!confirm(ip+' şirket ağından çıkarılsın mı?')) return;
+    const {error:er}=await sb.from('app_settings').update({value:ipler.filter(x=>x!==ip), updated_at:new Date().toISOString()}).eq('key','sirket_ipleri'); if(er) alert('Kaydedilemedi: '+er.message); yenile(); });
+  m.querySelectorAll('button[data-c]').forEach(b=>b.onclick=async()=>{
+    if(b.dataset.k==='engelli' && !confirm('Bu cihaz engellensin mi? Program o cihazda hemen kapanır.')) return;
     b.disabled=true;
-    const {error:er}=await sb.from('cihazlar').update({durum:b.dataset.k, karar_veren:me&&me.id, karar_zamani:new Date().toISOString()}).eq('id',b.dataset.c).eq('user_id',b.dataset.u);
+    const deg={}; if(b.dataset.k){ deg.durum=b.dataset.k; deg.karar_veren=me&&me.id; deg.karar_zamani=new Date().toISOString(); } if(b.dataset.kap) deg.kapsam=b.dataset.kap;
+    const {error:er}=await sb.from('cihazlar').update(deg).eq('id',b.dataset.c).eq('user_id',b.dataset.u);
     if(er) alert('Kaydedilemedi: '+er.message);
-    cihazPaneliAc();
+    yenile();
   });
-  m.querySelectorAll('button[data-s]').forEach(b=>b.onclick=async()=>{
-    b.disabled=true;
-    const {error:er}=await sb.rpc('oturum_kapat',{p_session:b.dataset.s});
-    if(er) alert('Kapatılamadı: '+er.message);
-    cihazPaneliAc();
+  m.querySelectorAll('button[data-ss]').forEach(b=>b.onclick=async()=>{
+    const ids=b.dataset.ss.split(',').filter(Boolean); if(ids.length>1 && !confirm(ids.length+' oturum kapatılsın mı?')) return;
+    b.disabled=true; b.textContent='Kapatılıyor…';
+    for(const id of ids){ const {error:er}=await sb.rpc('oturum_kapat',{p_session:id}); if(er){ alert('Kapatılamadı: '+er.message); break; } }
+    yenile();
   });
 }
 async function _cihazRozet(){
@@ -1712,13 +1776,15 @@ async function _cihazRozet(){
     const b=document.getElementById('cihazBtnSay'); if(b){ b.textContent=count?String(count):''; b.style.display=count?'inline-block':'none'; }
   }catch(e){}
 }
+function _cihazPanelHash(){ if(location.hash==='#cihazlar'){ try{ history.replaceState(null,'',location.pathname+location.search); }catch(e){} if(me&&me.role==='yonetici') setTimeout(cihazPaneliAc,600); } }
+if('serviceWorker' in navigator){ navigator.serviceWorker.addEventListener('message',e=>{ if(e.data&&e.data.tip==='cihazlar'&&me&&me.role==='yonetici') cihazPaneliAc(); }); }
 
 /* ============ INIT & DATA LOAD ============ */
 async function initApp(){
   showLoader('Veriler yükleniyor...');
   try {
     if(!me){throw new Error('Profil yok')}
-    { const _cd=await cihazBildir(); if(_cd==='bekliyor'||_cd==='engelli'){ hideLoader(); _cihazBekleme(_cd); return; } _cihazNabizBaslat(); setTimeout(_cihazRozet, 2500); setInterval(_cihazRozet, 5*60*1000); }
+    { const _cd=await cihazBildir(); if(_cd==='bekliyor'||_cd==='engelli'||_cd==='disarida'){ hideLoader(); _cihazBekleme(_cd); return; } _cihazNabizBaslat(); setTimeout(_cihazRozet, 2500); setInterval(_cihazRozet, 5*60*1000); _cihazPanelHash(); }
     document.getElementById('aNameTxt').textContent=me.full_name||'?';
     document.getElementById('aSub').textContent=me.label||'';
     // Rol bazlı body class'ı — yetki kontrolü CSS ile
@@ -1986,6 +2052,7 @@ function subscribeRealtime(){
     chans.push(sb.channel('notifs-ch').on('postgres_changes',{event:'INSERT',schema:'public',table:'notifications'},async(p)=>{
       try {
         notifs.unshift(p.new);if(notifs.length>50)notifs=notifs.slice(0,50);renderNotifs();playNotifSound();
+        if(p.new.dept==='cihaz'){ _cihazRozet(); if(document.getElementById('cihazPanel')) cihazPaneliAc(); }
         if(p.new.actor_id!==me.id)toast('🔔 '+(p.new.text||'Yeni bildirim'),'info');
       } catch(e){console.error('rt notif:',e)}
     }).subscribe());
@@ -3242,12 +3309,12 @@ function renderNotifs(){
         const read=(n.read_by||[]).includes(me.id);
         const ub=!read?'background:#eff6ff;border-left:3px solid var(--pl)':'';
         const hasRef = n.ref_type && n.ref_id;
-        const linkLabel = hasRef ? (n.ref_type==='project'?'🔗 Projeyi Aç': n.ref_type==='issue_report' ? '🐛 Raporu Aç':'🔗 Görevi Aç') : '';
+        const linkLabel = hasRef ? (n.ref_type==='project'?'🔗 Projeyi Aç': n.ref_type==='issue_report' ? '🐛 Raporu Aç': n.ref_type==='cihaz' ? '🔐 Cihazları Aç':'🔗 Görevi Aç') : '';
         // Bildirim metninden faz adını çıkar — varsa "Adıma Git" butonu göster
         const focusPhase = hasRef && n.ref_type === 'project' ? _extractPhaseFromNotifText(n.text) : null;
         const focusLink = focusPhase ? ` <a href="#" onclick="event.stopPropagation();openNotifRef('${n.ref_type}','${n.ref_id}','${focusPhase}');return false;" style="color:#0891b2;margin-left:6px;font-weight:600">🎯 Adıma Git</a>` : '';
         return `<div class="notif-item" style="${ub}" onclick="markRead('${n.id}')">
-          <div style="display:flex;gap:6px"><span>${n.icon||'🔔'}</span><div style="flex:1">${esc(n.text)}<div class="when">⏱️ ${ago} ${dl}${hasRef?` <a href="#" onclick="event.stopPropagation();openNotifRef('${n.ref_type}','${n.ref_id}');return false;" style="color:var(--pl);margin-left:6px">${linkLabel}</a>`:''}${focusLink}</div></div></div></div>`;
+          <div style="display:flex;gap:6px"><span>${esc(n.icon||'🔔')}</span><div style="flex:1">${esc(n.text)}<div class="when">⏱️ ${ago} ${dl}${hasRef?` <a href="#" onclick="event.stopPropagation();openNotifRef('${String(n.ref_type).replace(/[^a-z_]/g,'')}','${String(n.ref_id).replace(/[^0-9a-f-]/gi,'')}');return false;" style="color:var(--pl);margin-left:6px">${linkLabel}</a>`:''}${focusLink}</div></div></div></div>`;
       }).join('');
   }
 
@@ -3350,6 +3417,7 @@ function _extractPhaseFromNotifText(text){
 function openNotifRef(refType, refId, focusPhase){
   if(!refType || !refId) return;
   document.getElementById('nPanel').classList.remove('show');
+  if(refType === 'cihaz'){ cihazPaneliAc(); return; }
   if(refType === 'project'){
     openProj(refId);
     // Belirli bir faza odaklan — modal açıldıktan sonra ilgili satırı bul, scroll et ve vurgula
@@ -9291,7 +9359,7 @@ async function setupWebPush(){
 }
 
 // Sürüm bilgisi — her commit'te buraya bumplayalım. SW cache adıyla eş.
-const APP_VERSION = 'v244'; // Excel: TOPLAM üçe ayrıldı + kolon kayması düzeltildi + Özet sayfası satın alınan/stok/proje (v240 Detaylı Rapor ayrımı dahil)
+const APP_VERSION = 'v245'; // Excel: TOPLAM üçe ayrıldı + kolon kayması düzeltildi + Özet sayfası satın alınan/stok/proje (v240 Detaylı Rapor ayrımı dahil)
 
 // v224: iOS Safari'de klavye açılınca sohbet yazma alanı klavyenin altında kalıyordu.
 // visualViewport gerçek görünür yüksekliği verir; chat container'ı ona göre daraltıyoruz.
