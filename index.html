@@ -2,16 +2,26 @@
 <html lang="tr">
 <head>
 <meta charset="UTF-8">
+<script>/* Cihaz kilidi (04.12.2026): onaysız tarayıcıda hiçbir içerik gösterilmez. */
+(function(){var K='ucel_cihaz',V='c1',H='7b749ff4578f7dd3ec7eefebb0fd6cf152441f693e1a4cf08817aa052cb0dce6';
+function g(k){try{return localStorage.getItem(k)}catch(e){return null}}
+function s(k,v){try{localStorage.setItem(k,v)}catch(e){}}
+function ac(){document.title="\u00dc\u00e7el \u0130\u015fleyi\u015f";var hd=document.head;[['manifest','manifest.json'],['icon','favicon-32.png'],['apple-touch-icon','apple-touch-icon.png']].forEach(function(a){var l=document.createElement('link');l.rel=a[0];l.href=a[1];hd.appendChild(l)});var m=document.createElement('meta');m.name='apple-mobile-web-app-title';m.content="\u00dc\u00c7EL";hd.appendChild(m)}
+var q=location.search,hs=location.hash;
+var ok=g(K)===V||g('sb-zzjlsnwdltffumojktpy-auth-token')||g('ucel-servis-oturum')||g('ucel-servis-anahtar')||g('sb_token')||/[?&]a=[^&]{32,}/.test(q)||/access_token=/.test(hs);
+if(ok){s(K,V);ac();return}
+var m=hs.match(/^#cihaz-([A-Za-z0-9]{8,64})$/);
+if(window.stop)window.stop();
+document.documentElement.innerHTML='<head><meta name="robots" content="noindex,nofollow"><title>404</title></head><body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;font:15px/1.4 system-ui,Arial,sans-serif;color:#666;background:#fff">404 · Sayfa bulunamadı</body>';
+if(m&&window.crypto&&crypto.subtle&&window.TextEncoder){crypto.subtle.digest('SHA-256',new TextEncoder().encode(m[1])).then(function(b){var x=Array.prototype.map.call(new Uint8Array(b),function(v){return('0'+v.toString(16)).slice(-2)}).join('');if(x===H){s(K,V);location.replace(location.pathname)}})}
+})();</script>
+<meta name="robots" content="noindex,nofollow">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1">
 <meta name="theme-color" content="#1f4e8c">
-<link rel="manifest" href="manifest.json">
-<link rel="icon" type="image/png" href="favicon-32.png">
-<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="ÜÇEL">
 <meta name="mobile-web-app-capable" content="yes">
-<title>Üçel İşleyiş</title>
+<title>404</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
@@ -9146,7 +9156,7 @@ async function setupWebPush(){
 }
 
 // Sürüm bilgisi — her commit'te buraya bumplayalım. SW cache adıyla eş.
-const APP_VERSION = 'v242'; // Excel: TOPLAM üçe ayrıldı + kolon kayması düzeltildi + Özet sayfası satın alınan/stok/proje (v240 Detaylı Rapor ayrımı dahil)
+const APP_VERSION = 'v243'; // Excel: TOPLAM üçe ayrıldı + kolon kayması düzeltildi + Özet sayfası satın alınan/stok/proje (v240 Detaylı Rapor ayrımı dahil)
 
 // v224: iOS Safari'de klavye açılınca sohbet yazma alanı klavyenin altında kalıyordu.
 // visualViewport gerçek görünür yüksekliği verir; chat container'ı ona göre daraltıyoruz.
