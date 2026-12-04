@@ -439,6 +439,7 @@ body.proc-fullscreen{overflow:hidden}
     <div style="display:flex;gap:8px;align-items:center">
       <div id="topClock" class="top-clock" style="color:#fff;font-size:12px;padding:5px 12px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);border-radius:6px;font-weight:500;line-height:1.35;text-align:right;min-width:170px"></div>
       <button id="topbarRefreshBtn" onclick="refreshAll()" title="Verileri yenile" style="background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);color:#fff;padding:6px 10px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600;display:flex;align-items:center;gap:6px"><span style="font-size:14px">🔄</span><span class="topbar-refresh-txt" id="topbarRefreshTxt" style="font-size:11px;opacity:.85">son güncelleme: —</span></button>
+      <style>@media(max-width:480px){#cihazBtn{padding:5px 6px!important;font-size:12px!important}}</style><button class="admin-only" id="cihazBtn" onclick="cihazPaneliAc()" title="Cihazlar ve oturumlar" style="position:relative;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);color:#fff;padding:6px 10px;border-radius:6px;cursor:pointer;font-size:14px">🔐<span id="cihazBtnSay" style="display:none;position:absolute;top:-6px;right:-6px;background:#e74c3c;color:#fff;border-radius:9px;font-size:10px;padding:1px 5px;font-weight:700"></span></button>
       <button class="notif-btn" onclick="tNotif(event)">🔔<span class="notif-badge" id="nBadge">0</span></button>
       <button id="issueReportBtn" onclick="openIssueReport()" title="Hata / öneri bildir" style="background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);color:#fff;padding:6px 10px;border-radius:6px;cursor:pointer;font-size:14px;font-weight:600">🐛</button>
       <button class="logout-btn" onclick="doLogout()">🚪 Çıkış</button>
@@ -1542,7 +1543,7 @@ function showError(msg) {
 async function doLogout(){
   if(!confirm('Çıkış yapmak istediğinize emin misiniz?'))return;
   chans.forEach(c=>sb.removeChannel(c));chans=[];
-  try { await sb.auth.signOut(); } catch(e){}
+  try { await sb.auth.signOut({scope:'local'}); } catch(e){}
   _clearSession();
   if(_refreshTimer){ clearInterval(_refreshTimer); _refreshTimer=null; }
   me=null;
@@ -1579,11 +1580,145 @@ async function loadMe(passedUser){
   }
 }
 
+/* ============ CİHAZ ONAYI (04.12.2026) ============
+   Her tarayıcı/telefon kendine bir cihaz kimliği üretir ve giriş sonrası veritabanına bildirir.
+   Yönetici "Cihaz kilidi"ni açınca onaysız cihazın oturumu hiçbir veriyi göremez (veritabanı kuralı). */
+function _cihazId(){
+  let id=null; try{ id=localStorage.getItem('ucel_cihaz_id'); }catch(e){}
+  if(!id || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)){
+    if(window.crypto && crypto.randomUUID) id=crypto.randomUUID();
+    else { const b=new Uint8Array(16); crypto.getRandomValues(b); b[6]=(b[6]&15)|64; b[8]=(b[8]&63)|128;
+      const x=[...b].map(v=>v.toString(16).padStart(2,'0')).join(''); id=x.slice(0,8)+'-'+x.slice(8,12)+'-'+x.slice(12,16)+'-'+x.slice(16,20)+'-'+x.slice(20); }
+    try{ localStorage.setItem('ucel_cihaz_id', id); }catch(e){}
+  }
+  return id;
+}
+function _cihazAd(ua){
+  ua = ua || navigator.userAgent || '';
+  const os = /iPhone/.test(ua)?'iPhone':/iPad/.test(ua)?'iPad':/Android/.test(ua)?'Android':/Windows/.test(ua)?'Windows':/Mac OS X/.test(ua)?'Mac':/Linux/.test(ua)?'Linux':'Cihaz';
+  const br = /Edg\//.test(ua)?'Edge':/OPR\/|Opera/.test(ua)?'Opera':/CriOS|Chrome\//.test(ua)?'Chrome':/FxiOS|Firefox\//.test(ua)?'Firefox':/Safari\//.test(ua)?'Safari':'Tarayıcı';
+  let app=''; try{ if(window.matchMedia && matchMedia('(display-mode: standalone)').matches) app=' · uygulama'; }catch(e){}
+  return os+' · '+br+app;
+}
+async function cihazBildir(tekrar){
+  try{
+    const {data,error}=await sb.rpc('cihaz_bildir',{p_cihaz:_cihazId(), p_ad:_cihazAd(), p_ua:(navigator.userAgent||'').slice(0,400), p_program:'Üçel İşleyiş'});
+    if(error){ console.warn('cihaz_bildir:',error.message); if(!tekrar){ await new Promise(r=>setTimeout(r,1500)); return cihazBildir(true); } return 'hata'; }
+    return data || 'hata';
+  }catch(e){ console.warn('cihaz_bildir:',e); return 'hata'; }
+}
+let _cihazNabiz=null;
+function _cihazNabizBaslat(){ if(_cihazNabiz) clearInterval(_cihazNabiz); _cihazNabiz=setInterval(async()=>{ if(!window._ucelToken) return; const d=await cihazBildir(); if(d==='bekliyor'||d==='engelli'){ clearInterval(_cihazNabiz); _cihazBekleme(d); } }, 5*60*1000); }
+function _cihazBekleme(durum){
+  let el=document.getElementById('cihazBekle');
+  if(!el){ el=document.createElement('div'); el.id='cihazBekle';
+    el.style.cssText='position:fixed;inset:0;z-index:10000;background:linear-gradient(135deg,#0f172a 0%,#1f4e8c 60%,#2e75b6 100%);display:flex;align-items:center;justify-content:center;padding:20px';
+    document.body.appendChild(el); }
+  const engel = durum==='engelli';
+  el.innerHTML='<div style="background:#fff;border-radius:16px;padding:28px 24px;max-width:420px;width:100%;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.35)">'
+    +'<div style="font-size:42px;line-height:1">'+(engel?'⛔':'🔐')+'</div>'
+    +'<h2 style="margin:12px 0 8px;font-size:19px;color:#1a2332">'+(engel?'Bu cihaz engellendi':'Bu cihaz onay bekliyor')+'</h2>'
+    +'<p style="color:#5b6a7a;font-size:14px;margin:0 0 18px">'+(engel?'Bu tarayıcıdan programa erişim kapatıldı. Yöneticiyle görüşün.':'Bu tarayıcı ilk kez kullanılıyor. Yönetici onayladığında program kendiliğinden açılacak.')+'</p>'
+    +'<div style="font-size:12px;color:#7c8a9c;margin-bottom:16px">'+esc(_cihazAd())+'</div>'
+    +'<div style="display:flex;gap:8px;justify-content:center"><button id="cbTekrar" style="padding:10px 16px;border:0;border-radius:8px;background:#1f4e8c;color:#fff;font-weight:600;cursor:pointer">Tekrar dene</button>'
+    +'<button id="cbCikis" style="padding:10px 16px;border:1px solid #d6dde6;border-radius:8px;background:#fff;color:#1a2332;font-weight:600;cursor:pointer">Çıkış</button></div></div>';
+  el.querySelector('#cbTekrar').onclick=()=>location.reload();
+  el.querySelector('#cbCikis').onclick=async()=>{ try{ await sb.auth.signOut({scope:'local'}); }catch(e){} _clearSession(); location.reload(); };
+  if(!engel){ clearInterval(window._cihazBekleTimer); window._cihazBekleTimer=setInterval(async()=>{ if(await cihazBildir()==='onayli') location.reload(); }, 30000); }
+}
+/* --- Yönetici: cihaz listesi --- */
+function _zamanFark(t){ if(!t) return '-'; const s=(Date.now()-new Date(t).getTime())/1000; if(s<120) return 'şimdi'; if(s<3600) return Math.round(s/60)+' dk önce'; if(s<86400) return Math.round(s/3600)+' sa önce'; return Math.round(s/86400)+' gün önce'; }
+async function cihazPaneliAc(){
+  let m=document.getElementById('cihazPanel');
+  if(!m){ m=document.createElement('div'); m.id='cihazPanel';
+    m.style.cssText='position:fixed;inset:0;z-index:6000;background:rgba(15,23,42,.55);display:flex;align-items:flex-start;justify-content:center;padding:4vh 10px;overflow:auto';
+    m.addEventListener('click',e=>{ if(e.target===m) m.remove(); });
+    document.body.appendChild(m); }
+  m.innerHTML='<div style="background:#fff;border-radius:14px;max-width:980px;width:100%;padding:18px 18px 10px;box-shadow:0 20px 60px rgba(0,0,0,.3)"><div style="padding:30px;text-align:center;color:#7c8a9c">Yükleniyor…</div></div>';
+  const [{data:liste,error}, {data:ayar}] = await Promise.all([ sb.rpc('cihaz_listesi'), sb.from('app_settings').select('value').eq('key','cihaz_kilidi').maybeSingle() ]);
+  if(error){ m.firstChild.innerHTML='<div style="padding:24px;color:#991b1b">Liste alınamadı: '+esc(error.message)+'</div>'; return; }
+  const kilit = ayar && ayar.value===true;
+  const benim = _cihazId();
+  const grup={}; (liste||[]).forEach(r=>{ (grup[r.kisi]=grup[r.kisi]||[]).push(r); });
+  const bekleyen=(liste||[]).filter(r=>r.durum==='bekliyor').length;
+  let h='<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">'
+    +'<h2 style="font-size:18px;margin:0;flex:1;color:#1a2332">🔐 Cihazlar ve oturumlar</h2>'
+    +'<label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;padding:8px 12px;border-radius:8px;background:'+(kilit?'#e8f5ee':'#fef3e2')+'">'
+    +'<input type="checkbox" id="cpKilit" '+(kilit?'checked':'')+' style="width:18px;height:18px"> Cihaz kilidi '+(kilit?'AÇIK':'KAPALI')+'</label>'
+    +'<button id="cpKapat" style="border:0;background:#eef2f6;border-radius:8px;padding:8px 12px;cursor:pointer;font-weight:600">Kapat</button></div>'
+    +'<p style="font-size:12.5px;color:#5b6a7a;margin:0 0 12px">'+(kilit?'Kilit açık: onaylı olmayan cihaz hiçbir veriyi göremez. Yeni cihazlar burada "onay bekliyor" olarak görünür.':'Kilit kapalı: giriş yapan her cihaz otomatik onaylı kaydolur. Listeyi kontrol edip istemediklerini engelle, sonra kilidi aç.')
+    +(bekleyen?' <b style="color:#b45309">'+bekleyen+' cihaz onay bekliyor.</b>':'')+'</p>';
+  Object.keys(grup).sort().forEach(kisi=>{
+    h+='<div style="margin:10px 0 4px;font-weight:700;color:#1f4e8c;font-size:14px">'+esc(kisi)+' <span style="color:#7c8a9c;font-weight:500;font-size:12px">('+grup[kisi].length+' oturum)</span></div>';
+    h+='<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12.5px">';
+    grup[kisi].forEach(r=>{
+      const ad = r.cihaz_ad || (_cihazAd(r.kullanici_ua||'').replace(' · uygulama','')+' (eski sürüm)');
+      const renk = r.durum==='onayli'?'#2b7a4b':r.durum==='bekliyor'?'#b45309':r.durum==='engelli'?'#b3302a':'#7c8a9c';
+      const durumYazi = r.durum==='onayli'?'Onaylı':r.durum==='bekliyor'?'Onay bekliyor':r.durum==='engelli'?'Engelli':'Kayıtsız';
+      const bu = r.cihaz_id===benim ? ' <b style="color:#1f4e8c">(bu cihaz)</b>' : '';
+      h+='<tr style="border-top:1px solid #e1e7ee"><td style="padding:7px 6px;white-space:nowrap">'+esc(ad)+bu+'</td>'
+        +'<td style="padding:7px 6px;white-space:nowrap">'+esc(r.program||'-')+'</td>'
+        +'<td style="padding:7px 6px;white-space:nowrap;color:#5b6a7a">'+_zamanFark(r.cihaz_son||r.son_gorulme)+'</td>'
+        +'<td style="padding:7px 6px;white-space:nowrap;color:#7c8a9c">'+esc(r.ip||'')+'</td>'
+        +'<td style="padding:7px 6px;white-space:nowrap;color:'+renk+';font-weight:700">'+durumYazi+'</td>'
+        +'<td style="padding:7px 6px;white-space:nowrap;text-align:right">'
+        +(r.cihaz_id&&r.durum!=='onayli'?'<button data-k="onayli" data-c="'+esc(r.cihaz_id)+'" data-u="'+esc(r.user_id)+'" style="margin:2px;padding:5px 9px;border:0;border-radius:6px;background:#2b7a4b;color:#fff;cursor:pointer">Onayla</button>':'')
+        +(r.cihaz_id&&r.durum!=='engelli'?'<button data-k="engelli" data-c="'+esc(r.cihaz_id)+'" data-u="'+esc(r.user_id)+'" style="margin:2px;padding:5px 9px;border:0;border-radius:6px;background:#b3302a;color:#fff;cursor:pointer">Engelle</button>':'')
+        +'<button data-s="'+esc(r.session_id)+'" style="margin:2px;padding:5px 9px;border:1px solid #d6dde6;border-radius:6px;background:#fff;cursor:pointer">Oturumu kapat</button>'
+        +'</td></tr>';
+    });
+    h+='</table></div>';
+  });
+  if(!liste || !liste.length) h+='<div style="padding:20px;color:#7c8a9c">Açık oturum yok.</div>';
+  h+='<div id="cpTum" style="margin-top:16px"></div>';
+  m.firstChild.innerHTML=h;
+  m.querySelector('#cpKapat').onclick=()=>m.remove();
+  (async()=>{ const {data:tum}=await sb.from('cihazlar').select('id,user_id,ad,durum,son_program,son_gorulme').order('son_gorulme',{ascending:false});
+    const {data:pr}=await sb.from('profiles').select('id,full_name'); const ad={}; (pr||[]).forEach(p=>ad[p.id]=p.full_name);
+    const box=m.querySelector('#cpTum'); if(!box||!tum||!tum.length) return;
+    let t='<div style="font-weight:700;color:#1a2332;font-size:14px;margin-bottom:4px">Tüm kayıtlı cihazlar <span style="color:#7c8a9c;font-weight:500;font-size:12px">(oturumu kapanmış olanlar dahil)</span></div><div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12.5px">';
+    tum.forEach(c=>{ const renk=c.durum==='onayli'?'#2b7a4b':c.durum==='bekliyor'?'#b45309':'#b3302a';
+      t+='<tr style="border-top:1px solid #e1e7ee"><td style="padding:6px">'+esc(ad[c.user_id]||'?')+'</td><td style="padding:6px;white-space:nowrap">'+esc(c.ad||'-')+'</td><td style="padding:6px;white-space:nowrap">'+esc(c.son_program||'-')+'</td><td style="padding:6px;white-space:nowrap;color:#5b6a7a">'+_zamanFark(c.son_gorulme)+'</td><td style="padding:6px;color:'+renk+';font-weight:700">'+(c.durum==='onayli'?'Onaylı':c.durum==='bekliyor'?'Onay bekliyor':'Engelli')+'</td><td style="padding:6px;text-align:right;white-space:nowrap">'
+        +(c.durum!=='onayli'?'<button data-k="onayli" data-c="'+esc(c.id)+'" data-u="'+esc(c.user_id)+'" style="margin:2px;padding:5px 9px;border:0;border-radius:6px;background:#2b7a4b;color:#fff;cursor:pointer">Onayla</button>':'')
+        +(c.durum!=='engelli'?'<button data-k="engelli" data-c="'+esc(c.id)+'" data-u="'+esc(c.user_id)+'" style="margin:2px;padding:5px 9px;border:0;border-radius:6px;background:#b3302a;color:#fff;cursor:pointer">Engelle</button>':'')+'</td></tr>'; });
+    box.innerHTML=t+'</table></div>';
+    box.querySelectorAll('button[data-k]').forEach(b=>b.onclick=async()=>{ b.disabled=true; const {error:er}=await sb.from('cihazlar').update({durum:b.dataset.k, karar_veren:me&&me.id, karar_zamani:new Date().toISOString()}).eq('id',b.dataset.c).eq('user_id',b.dataset.u); if(er) alert('Kaydedilemedi: '+er.message); cihazPaneliAc(); });
+  })();
+  m.querySelector('#cpKilit').onchange=async(e)=>{
+    const ac=e.target.checked;
+    if(ac){ const sid=(_parseJwt(window._ucelToken)||{}).session_id; const bu=(liste||[]).find(r=>r.session_id===sid); if(!bu || bu.durum!=='onayli'){ alert('Önce bu cihazın onaylı olması gerekiyor (sayfayı yenileyin).'); e.target.checked=false; return; }
+      const kayitsiz=(liste||[]).filter(r=>!r.cihaz_id).length; if(kayitsiz && !confirm(kayitsiz+' oturum henüz cihaz bildirmedi (eski sürüm açık olabilir). Kilit açılınca bu oturumlar veri göremez. Devam edilsin mi?')){ e.target.checked=false; return; } }
+    const {error:er}=await sb.from('app_settings').update({value:ac, updated_at:new Date().toISOString()}).eq('key','cihaz_kilidi');
+    if(er){ alert('Değiştirilemedi: '+er.message); e.target.checked=!ac; return; }
+    cihazPaneliAc();
+  };
+  m.querySelectorAll('button[data-k]').forEach(b=>b.onclick=async()=>{
+    b.disabled=true;
+    const {error:er}=await sb.from('cihazlar').update({durum:b.dataset.k, karar_veren:me&&me.id, karar_zamani:new Date().toISOString()}).eq('id',b.dataset.c).eq('user_id',b.dataset.u);
+    if(er) alert('Kaydedilemedi: '+er.message);
+    cihazPaneliAc();
+  });
+  m.querySelectorAll('button[data-s]').forEach(b=>b.onclick=async()=>{
+    b.disabled=true;
+    const {error:er}=await sb.rpc('oturum_kapat',{p_session:b.dataset.s});
+    if(er) alert('Kapatılamadı: '+er.message);
+    cihazPaneliAc();
+  });
+}
+async function _cihazRozet(){
+  try{
+    if(!me || me.role!=='yonetici') return;
+    const {count}=await sb.from('cihazlar').select('id',{count:'exact',head:true}).eq('durum','bekliyor');
+    const b=document.getElementById('cihazBtnSay'); if(b){ b.textContent=count?String(count):''; b.style.display=count?'inline-block':'none'; }
+  }catch(e){}
+}
+
 /* ============ INIT & DATA LOAD ============ */
 async function initApp(){
   showLoader('Veriler yükleniyor...');
   try {
     if(!me){throw new Error('Profil yok')}
+    { const _cd=await cihazBildir(); if(_cd==='bekliyor'||_cd==='engelli'){ hideLoader(); _cihazBekleme(_cd); return; } _cihazNabizBaslat(); setTimeout(_cihazRozet, 2500); setInterval(_cihazRozet, 5*60*1000); }
     document.getElementById('aNameTxt').textContent=me.full_name||'?';
     document.getElementById('aSub').textContent=me.label||'';
     // Rol bazlı body class'ı — yetki kontrolü CSS ile
@@ -9156,7 +9291,7 @@ async function setupWebPush(){
 }
 
 // Sürüm bilgisi — her commit'te buraya bumplayalım. SW cache adıyla eş.
-const APP_VERSION = 'v243'; // Excel: TOPLAM üçe ayrıldı + kolon kayması düzeltildi + Özet sayfası satın alınan/stok/proje (v240 Detaylı Rapor ayrımı dahil)
+const APP_VERSION = 'v244'; // Excel: TOPLAM üçe ayrıldı + kolon kayması düzeltildi + Özet sayfası satın alınan/stok/proje (v240 Detaylı Rapor ayrımı dahil)
 
 // v224: iOS Safari'de klavye açılınca sohbet yazma alanı klavyenin altında kalıyordu.
 // visualViewport gerçek görünür yüksekliği verir; chat container'ı ona göre daraltıyoruz.
