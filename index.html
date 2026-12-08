@@ -6958,43 +6958,55 @@ function exportStockExcel(){
 }
 function editStockTotalMm(itemId, cellEl){
   const it = stockItems.find(x=>x.id===itemId); if(!it) return;
-  const curMm = (it.boy1||0)*(it.adet1||0) + (it.boy2||0)*(it.adet2||0);
+  // v242: 3. slot da toplama dahil (önceden atlanıyor ve kayıttan sonra toplamda kalıyordu)
+  const curMm = (it.boy1||0)*(it.adet1||0) + (it.boy2||0)*(it.adet2||0) + (it.boy3||0)*(it.adet3||0);
+  // v242: m² birimli kalemler (saç) m² olarak girilir — DB'de değer ×1000 saklanır (stok mantığı aynı kalır)
+  const isM2 = (it.birim || '') === 'm²';
+  const unit = isM2 ? 'm²' : 'mm';
+  const toShow = v => isM2 ? Math.round(v) / 1000 : v;       // DB → giriş kutusu
+  const fmtU = v => isM2 ? fmtNum(v/1000, 3) : v.toLocaleString('en-US');
   const w = Math.max(120, cellEl.offsetWidth);
   const inp = document.createElement('input');
-  inp.type = 'number'; inp.min = '0'; inp.step = '1';
-  inp.value = curMm;
+  inp.type = 'number'; inp.min = '0'; inp.step = isM2 ? '0.001' : '1';
+  inp.value = toShow(curMm);
+  inp.title = isM2 ? 'Toplam miktarı m² olarak gir (ör. 4.5)' : 'Toplam miktarı mm olarak gir';
   inp.style.cssText = `width:${w}px;font-size:13px;padding:4px 6px;border:2px solid #1f4e8c;border-radius:4px;text-align:right;background:#fff`;
-  cellEl.innerHTML = ''; cellEl.appendChild(inp); inp.focus(); inp.select();
+  cellEl.innerHTML = ''; cellEl.appendChild(inp);
+  const lbl = document.createElement('span');
+  lbl.textContent = ' ' + unit; lbl.style.cssText = 'font-size:11px;color:#1f4e8c;font-weight:700';
+  cellEl.appendChild(lbl);
+  inp.focus(); inp.select();
   let saved = false;
   const finish = async (commit) => {
     if(saved) return; saved = true;
     if(commit){
-      const newMm = Math.max(0, parseInt(inp.value)||0);
+      const raw = parseFloat(String(inp.value).replace(',', '.'));
+      const newMm = isM2 ? Math.max(0, Math.round((raw||0) * 1000)) : Math.max(0, parseInt(inp.value)||0);
       if(newMm !== curMm){
-        // Tek slot'a kaydet (boy1 = toplam mm, adet1 = 1)
+        // Tek slot'a kaydet (boy1 = toplam, adet1 = 1) — diğer slotlar sıfırlanır
         const {error} = await sb.from('stock_items').update({
           boy1: newMm, adet1: newMm > 0 ? 1 : 0,
-          boy2: 0, adet2: 0,
+          boy2: 0, adet2: 0, boy3: 0, adet3: 0,
           updated_by: me.id, updated_at: new Date().toISOString()
         }).eq('id', itemId);
         if(error){toast('Kaydedilemedi: '+errTr(error),'err');renderStockTable();return}
-        it.boy1 = newMm; it.adet1 = newMm > 0 ? 1 : 0; it.boy2 = 0; it.adet2 = 0;
+        it.boy1 = newMm; it.adet1 = newMm > 0 ? 1 : 0; it.boy2 = 0; it.adet2 = 0; it.boy3 = 0; it.adet3 = 0;
         // Hareket loguna ekle
         try {
           await sb.from('stock_movements').insert({
             item_id: itemId, action: 'adjust', slot: 1,
             qty_change: newMm - curMm, length_mm: newMm,
             before_adet: curMm, after_adet: newMm,
-            note: `Toplam metraj elle güncellendi: ${curMm} → ${newMm} mm`,
+            note: `Toplam ${isM2 ? 'miktar' : 'metraj'} elle güncellendi: ${fmtU(curMm)} → ${fmtU(newMm)} ${unit}`,
             user_id: me.id
           });
         } catch(e){}
-        toast(`Toplam metraj: ${curMm.toLocaleString('en-US')} → ${newMm.toLocaleString('en-US')} mm`,'ok');
+        toast(`Toplam ${isM2 ? 'miktar' : 'metraj'}: ${fmtU(curMm)} → ${fmtU(newMm)} ${unit}`,'ok');
         // Tüm birimlere bildirim
         try {
           const delta = newMm - curMm;
           const sign = delta > 0 ? '➕' : '➖';
-          await notify(`📦 ${me.full_name} ${it.kategori}/${it.urun} stoğunu güncelledi: ${curMm.toLocaleString('en-US')} → ${newMm.toLocaleString('en-US')} mm (${sign}${Math.abs(delta).toLocaleString('en-US')} mm)`, '📦', 'system');
+          await notify(`📦 ${me.full_name} ${it.kategori}/${it.urun} stoğunu güncelledi: ${fmtU(curMm)} → ${fmtU(newMm)} ${unit} (${sign}${fmtU(Math.abs(delta))} ${unit})`, '📦', 'system');
         } catch(e){}
       }
     }
@@ -9146,7 +9158,7 @@ async function setupWebPush(){
 }
 
 // Sürüm bilgisi — her commit'te buraya bumplayalım. SW cache adıyla eş.
-const APP_VERSION = 'v241'; // Excel: TOPLAM üçe ayrıldı + kolon kayması düzeltildi + Özet sayfası satın alınan/stok/proje (v240 Detaylı Rapor ayrımı dahil)
+const APP_VERSION = 'v242'; // Stok: saç (m² birimli) toplam miktar m² olarak girilir + 3. slot toplam düzenlemede dahil
 
 // v224: iOS Safari'de klavye açılınca sohbet yazma alanı klavyenin altında kalıyordu.
 // visualViewport gerçek görünür yüksekliği verir; chat container'ı ona göre daraltıyoruz.
